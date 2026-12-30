@@ -1,61 +1,60 @@
-from functools import wraps
-from typing import Callable, Any
 import inspect
-from .helpers import Annotation
+from functools import wraps
+from typing import Any, Callable
+
+from .helpers import build_checks
 
 
-class check_types:
-    """Decorator to automatically check input types of a function based on type annotation"""
+def check_types(func=None, /, **override_kwargs):
+    """Decorator to automatically check input types of a function based on type annotation
 
-    def __new__(cls, func=None, **kwargs):
-        # support for @check_types instead of @check_types()
-        if func is not None:
-            instance = super().__new__(cls, **kwargs)
-            instance._override_kwargs = kwargs
-            return instance(func)
-        return super().__new__(cls)
+    Can be used as ``@check_types`` or ``@check_types(param=override)``. An override replaces
+    the type hint of a parameter and is a type, a tuple of types, a validator function, or
+    ``SkipTypeCheck`` / ``None`` to accept every value.
 
-    def __init__(self, **override_kwargs):
-        self._override_kwargs = override_kwargs
+    Raises
+    ------
+    TypeError
+        when decorating, if an override is empty or names an unknown parameter, or if a type
+        hint cannot be checked. When calling (for async functions: when awaiting), if an
+        argument is not valid.
+    """
 
-    def __call__(self, func):
-        @wraps(func)
-        def inner(*args, **kwargs):
-            _signature = inspect.signature(func)
+    def decorate(func):
+        positional, keyword, other_keyword = build_checks(func, override_kwargs)
 
-            # check all arguments
-            for param, arg in zip(_signature.parameters.values(), args):
-                # check if an override occured for the parameter
-                override = self._override_kwargs.get(param.name, None)
+        def fail(name, value, required):
+            raise TypeError(
+                f"TypeError for Parameter {name}: input_type: {type(value)}: required: {required}\n"
+                + "Make sure your custom validator did not fail if you used one!"
+            )
 
-                if not override:
-                    annotation = Annotation(param.annotation, Annotation.SIGNATURE)  # default signature
-                else:
-                    annotation = Annotation(override, Annotation.OVERRIDE)  # override instead of signature
+        def verify(args, kwargs):
+            for (name, (check, required)), value in zip(positional, args):
+                if not check(value):
+                    fail(name, value, required)
+            for name, value in kwargs.items():
+                check, required = keyword.get(name, other_keyword)
+                if not check(value):
+                    fail(name, value, required)
 
-                # type does not match the annotation
-                if not annotation.matches(arg):
-                    raise TypeError(
-                        f"TypeError for Parameter {param.name}: input_type: {type(arg)}: required: {annotation.annotation}\n"
-                        + "Make sure your custom validator did not fail if you used one!"
-                    )
+        if inspect.iscoroutinefunction(func):
+            # has to be a coroutine function itself to be recognised as one
+            @wraps(func)
+            async def inner(*args, **kwargs):
+                verify(args, kwargs)
+                return await func(*args, **kwargs)
 
-            # check all kwargs
-            for k, v in kwargs.items():
-                if k not in self._override_kwargs:
-                    annotation = Annotation(_signature.parameters[k].annotation, Annotation.SIGNATURE)
-                else:
-                    annotation = Annotation(self._override_kwargs[k], Annotation.OVERRIDE)
+        else:
 
-                # type does not match the annotation
-                if not annotation.matches(v):
-                    raise TypeError(
-                        f"TypeError for Parameter {k}: input_type: {type(v)}: required: {annotation.annotation}\n"
-                        + "Make sure your custom validator did not fail if you used one!"
-                    )
-            return func(*args, **kwargs)
+            @wraps(func)
+            def inner(*args, **kwargs):
+                verify(args, kwargs)
+                return func(*args, **kwargs)
 
         return inner
+
+    return decorate if func is None else decorate(func)
 
 
 def make_validator(func: Callable[[Any], None]) -> Callable[[Any], bool]:
