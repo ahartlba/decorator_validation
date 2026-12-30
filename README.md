@@ -62,8 +62,18 @@ def foo(bar: int, message: str, some_additional_info: dict):
 
 Checkout the codebase for more examples and built in decorators!
 
-> **NOTE**: `check_types` has limitations for python versions lower than 3.10 due to lack of built in language support for type-checking. Use with caution with special types and None-Types!
-> Furthermore wrap types inside of tuples if they are not of type type!
+### What is checked
+
+- Classes, `None`, `Any`, `Union` / `Optional` / `X | Y`, `Literal`, and string annotations.
+- Generics are checked by their outer type only: `list[int]` accepts every list. Use validators like
+  `is_sequence_of(int)` to check the elements.
+- With `*args: int`, only the first extra argument is checked against `int`.
+- Hints that can not be checked at runtime (e.g. a `TypeVar`) raise a `TypeError` when the function is decorated.
+  Override them with a type or validator, or use `SkipTypeCheck`.
+- Overriding a parameter that does not exist raises a `TypeError` when the function is decorated.
+- An empty override, `()`, raises a `TypeError` when the function is decorated.
+- Arguments of `async` functions are checked when the call is awaited.
+- An override of `None` skips the check, like `SkipTypeCheck`.
 
 ## More Example
 
